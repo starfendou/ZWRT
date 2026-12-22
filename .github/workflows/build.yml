@@ -1,0 +1,167 @@
+name: Build ZWRT firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'device profile (e.g. zte_hx5_fm1pro)'
+        required: false
+        default: 'zte_hx5_fm1pro'
+      tag:
+        description: 'release tag (optional; empty = artifact only)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'mark release as prerelease'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-build-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ inputs.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      # 烧进固件的 tproxy 兼容 sysctl（见 ponwrt-firmware-build 技能）
+      TPXY_SYSCTL: "net.ipv4.conf.all.src_valid_mark = 0"
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/node_modules || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 || sudo apt-get update -o Acquire::Retries=3 || true
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext git g++-multilib gcc-multilib gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-dl-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            zwrt-dl-
+
+      - name: Feeds update/install
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure
+        run: |
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${{ inputs.device }}=y
+          EOF
+          make defconfig
+          echo "----- target 核对 -----"
+          grep -E 'CONFIG_TARGET_zte' .config | head -8
+          echo "----- 关键包核对（缺任何一个都报 MISSING）-----"
+          for s in luci-base luci-mod-admin-full uhttpd uhttpd-mod-ubus \
+                   firewall4 nftables-json dnsmasq-full \
+                   kmod-zte-npu kmod-zte-fnoffload zte-core \
+                   kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata \
+                   zte-pon-tools luci-app-zte-pon; do
+            grep -qE "^CONFIG_PACKAGE_${s}=y" .config || echo "MISSING: $s"
+          done
+
+      - name: Download sources
+        run: make download -j"$(nproc)" || make download -j1 V=s
+
+      - name: Build
+        run: make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect images
+        run: |
+          ls -la bin/targets/zte/*/ || true
+          mkdir -p release
+          cp bin/targets/zte/*/*.bin release/ 2>/dev/null || true
+          cp bin/targets/zte/*/*.itb release/ 2>/dev/null || true
+          cp bin/targets/zte/*/*.manifest release/ 2>/dev/null || true
+          ls -lh release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ inputs.device }}-${{ github.run_id }}
+          path: |
+            release/*.bin
+            release/*.itb
+            release/*.manifest
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Create release
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zwrt-*
+          path: release
+          merge-multiple: true
+
+      - name: Create checksums
+        working-directory: release
+        run: sha256sum * > sha256sums
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DEVICE: ${{ inputs.device }}
+        run: |
+          notes="ZWRT ($DEVICE) snapshot, commit ${{ github.sha }}"
+          extra=()
+          if [ "$PRERELEASE" = true ]; then extra+=(--prerelease); else extra+=(--latest); fi
+          attempt=0
+          while [ $attempt -lt 4 ]; do
+            attempt=$((attempt+1))
+            echo "=== release attempt $attempt ==="
+            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              if gh release upload "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber \
+                 && gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "ZWRT $RELEASE_TAG" --notes "$notes" "${extra[@]}"; then
+                echo "RELEASE_OK (updated)"; exit 0
+              fi
+            else
+              if gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" \
+                   --target "$GITHUB_SHA" --title "ZWRT $RELEASE_TAG" --notes "$notes" "${extra[@]}"; then
+                echo "RELEASE_OK (created)"; exit 0
+              fi
+            fi
+            echo "attempt $attempt failed -> scrubbing tag and retrying"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" >/dev/null 2>&1 || true
+            sleep $((attempt * 10))
+          done
+          echo "::error::could not create or update release $RELEASE_TAG"
+          exit 1
