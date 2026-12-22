@@ -3,10 +3,10 @@ name: Build ZWRT firmware
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: 'device profile (e.g. zte_hx5_fm1pro)'
+      devices:
+        description: 'device profiles as a JSON array (one job per profile)'
         required: false
-        default: 'zte_hx5_fm1pro'
+        default: '["zte_hx5_fm1pro","cmdc_hx5-fm1pro"]'
       tag:
         description: 'release tag (optional; empty = artifact only)'
         required: false
@@ -26,12 +26,13 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ inputs.device }}
+    name: Build ${{ matrix.device }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
-    env:
-      # 烧进固件的 tproxy 兼容 sysctl（见 ponwrt-firmware-build 技能）
-      TPXY_SYSCTL: "net.ipv4.conf.all.src_valid_mark = 0"
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.devices) }}
     steps:
       - name: Free disk space
         run: |
@@ -77,7 +78,7 @@ jobs:
           cat > .config <<EOF
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_${{ inputs.device }}=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${{ matrix.device }}=y
           EOF
           make defconfig
           echo "----- target 核对 -----"
@@ -90,6 +91,10 @@ jobs:
                    zte-pon-tools luci-app-zte-pon; do
             grep -qE "^CONFIG_PACKAGE_${s}=y" .config || echo "MISSING: $s"
           done
+          echo "----- 设备是否真的被 defconfig 选中 -----"
+          grep -qE "^CONFIG_TARGET_zte_zx279133_DEVICE_${{ matrix.device }}=y" .config \
+            && echo "DEVICE OK: ${{ matrix.device }}" \
+            || { echo "::error::device profile not selected: ${{ matrix.device }}"; exit 1; }
 
       - name: Download sources
         run: make download -j"$(nproc)" || make download -j1 V=s
@@ -108,7 +113,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: zwrt-${{ inputs.device }}-${{ github.run_id }}
+          name: zwrt-${{ matrix.device }}-${{ github.run_id }}
           path: |
             release/*.bin
             release/*.itb
@@ -139,9 +144,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
-          DEVICE: ${{ inputs.device }}
+          DEVICES: ${{ inputs.devices }}
         run: |
-          notes="ZWRT ($DEVICE) snapshot, commit ${{ github.sha }}"
+          notes="ZWRT ($DEVICES) snapshot, commit ${{ github.sha }}"
           extra=()
           if [ "$PRERELEASE" = true ]; then extra+=(--prerelease); else extra+=(--latest); fi
           attempt=0
