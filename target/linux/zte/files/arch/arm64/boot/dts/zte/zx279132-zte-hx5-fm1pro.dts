@@ -295,6 +295,10 @@
 };
 
 /*
+ * NOTE: with the corrected zx279132.dtsi gpio-ranges (gpio3 base = pad 44)
+ * gpio3.6 resolves to pad 50 (p3-7) instead of pad 54 (p3-11 / SPIFC SIO0).
+ * The rail is still pulsed by the SPIFC driver, which works for either pad.
+ *
  * The wifi-3v3 rail enable is wired to pad 54 (gpio3.6 / p3-11), which is
  * also SPIFC's SIO0. The SPIFC driver pulses it as a GPIO (wifi-3v3-gpios
  * on &spifc) before claiming its pins: the rail holds once asserted, and

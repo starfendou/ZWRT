@@ -9,8 +9,14 @@
  *  - Shifted GIC_SPI map: uart0=32, spifc=34, gpio0..4=35..39, nand=1,
  *    idm=2..5, nppt=6, pon=7, ipsec=234..244, usb2/3=63/65, i2c0/1=43/44
  *  - 72-pin pinctrl@10e20000 (p0-0..14, p1-0..9, p2-0..17, p3-0..12,
- *    p4-0..11, p5-0..3; 1:1 linear mapping to gpio0..gpio4 16+16+16+16+8;
- *    p0-9/p0-10 hardware-locked to -EPERM for CPU Buck PWM feedback)
+ *    p4-0..11, p5-0..3).  The five GPIO banks are NOT a 1:1 linear view of
+ *    the pad list: the gpio-ranges below partition the 72 pads exactly once
+ *    (gpio0 0..15, gpio1 16..24 + 68..71 + 25..27, gpio2 28..43,
+ *    gpio3 44..59, gpio4 60..67), mirroring the ZX279133 layout.  A linear
+ *    map shifted gpio3 line 0 (Wi-Fi 1.0V rail enable) onto pad 48 instead
+ *    of pad 44, so the rail never came up and both MT7916 PCIe endpoints
+ *    stayed absent (Device not found).  p0-9/p0-10 stay hardware-locked to
+ *    -EPERM for CPU Buck PWM feedback)
  *  - SPIFC chip-select register @ &lsp0_clk offset 0x3c (BIT(29))
  */
 
@@ -369,7 +375,8 @@
 			interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
 			gpio-controller;
 			#gpio-cells = <2>;
-			gpio-ranges = <&pinctrl 0 16 16>;
+			gpio-ranges = <&pinctrl 0 16 9>, <&pinctrl 9 68 4>,
+				      <&pinctrl 13 25 3>;
 			ngpios = <16>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
@@ -381,7 +388,7 @@
 			interrupts = <GIC_SPI 37 IRQ_TYPE_LEVEL_HIGH>;
 			gpio-controller;
 			#gpio-cells = <2>;
-			gpio-ranges = <&pinctrl 0 32 16>;
+			gpio-ranges = <&pinctrl 0 28 16>;
 			ngpios = <16>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
@@ -393,7 +400,7 @@
 			interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
 			gpio-controller;
 			#gpio-cells = <2>;
-			gpio-ranges = <&pinctrl 0 48 16>;
+			gpio-ranges = <&pinctrl 0 44 16>;
 			ngpios = <16>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
@@ -405,7 +412,7 @@
 			interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
 			gpio-controller;
 			#gpio-cells = <2>;
-			gpio-ranges = <&pinctrl 0 64 8>;
+			gpio-ranges = <&pinctrl 0 60 8>;
 			ngpios = <8>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
