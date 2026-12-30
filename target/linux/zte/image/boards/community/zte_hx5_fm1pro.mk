@@ -44,7 +44,11 @@ define Device/zte_hx5_fm1pro
 	zte-wlan-caldata \
 	zte-fttrd \
 	luci-app-zte-fttr \
-	$(ZTE_WIFI_MESH_PACKAGES)
+	$(ZTE_WIFI_MESH_PACKAGES) \
+	zmeshd \
+	zmesh-ctl \
+	luci-app-zmesh \
+	zmesh-backhaul
   # The board reports "zte,hx5-fm1pro" (own compatible first, like
   # cmdc,hx5-9salite). BOARD_NAME is overridden to "zte_hx5-fm1pro" so
   # sysupgrade-tar's sysupgrade-<board>/CONTROL matches nand_do_platform_check,
