@@ -32,7 +32,11 @@ define Device/zte_f7615mv3
 	zte-nnp-wed-diag \
 	wpad-openssl \
 	zte-wlan-caldata \
-	$(ZTE_WIFI_MESH_PACKAGES)
+	$(ZTE_WIFI_MESH_PACKAGES) \
+	zmeshd \
+	zmesh-ctl \
+	luci-app-zmesh \
+	zmesh-backhaul
   SUPPORTED_DEVICES := zte,f7615mv3 zte,zxhn-f7615mv3
 endef
 TARGET_DEVICES += zte_f7615mv3
