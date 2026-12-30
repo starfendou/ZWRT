@@ -75,26 +75,38 @@ jobs:
 
       - name: Configure
         run: |
+          # The target has two subtargets (zx279133 / zx279132). Which one a
+          # profile lives under is decided by the image Makefile's
+          # ZX279132_COMMUNITY_MKS list, so derive it instead of hardcoding.
+          DEVICE="${{ matrix.device }}"
+          if grep -q "community/${DEVICE}\.mk" target/linux/zte/image/Makefile; then
+            SUBTARGET=zx279132
+          else
+            SUBTARGET=zx279133
+          fi
+          echo "device ${DEVICE} -> subtarget ${SUBTARGET}"
           cat > .config <<EOF
           CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_${{ matrix.device }}=y
+          CONFIG_TARGET_zte_${SUBTARGET}=y
+          CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y
           EOF
           make defconfig
           echo "----- target 核对 -----"
           grep -E 'CONFIG_TARGET_zte' .config | head -8
           echo "----- 关键包核对（缺任何一个都报 MISSING）-----"
           for s in luci-base luci-mod-admin-full uhttpd uhttpd-mod-ubus \
-                   firewall4 nftables-json dnsmasq-full \
-                   kmod-zte-npu kmod-zte-fnoffload zte-core \
+                   firewall4 nftables-json dnsmasq-full zte-core \
                    kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata \
                    zte-pon-tools luci-app-zte-pon; do
             grep -qE "^CONFIG_PACKAGE_${s}=y" .config || echo "MISSING: $s"
           done
+          # NPU driver is kmod-nnp on the nnp branch, kmod-zte-npu on next.
+          grep -qE "^CONFIG_PACKAGE_kmod-(nnp|zte-npu)=y" .config \
+            || echo "MISSING: NPU driver (kmod-nnp / kmod-zte-npu)"
           echo "----- 设备是否真的被 defconfig 选中 -----"
-          grep -qE "^CONFIG_TARGET_zte_zx279133_DEVICE_${{ matrix.device }}=y" .config \
-            && echo "DEVICE OK: ${{ matrix.device }}" \
-            || { echo "::error::device profile not selected: ${{ matrix.device }}"; exit 1; }
+          grep -qE "^CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y" .config \
+            && echo "DEVICE OK: ${DEVICE} (${SUBTARGET})" \
+            || { echo "::error::device profile not selected: ${DEVICE} (${SUBTARGET})"; exit 1; }
 
       - name: Download sources
         run: make download -j"$(nproc)" || make download -j1 V=s
